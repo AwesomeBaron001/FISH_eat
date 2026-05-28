@@ -1,0 +1,936 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>小鱼吃吃吃：蓝海成长冒险</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: #048ac4;
+      font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+    }
+
+    #game {
+      width: 100vw;
+      height: 100vh;
+      outline: none;
+      touch-action: none;
+    }
+
+    canvas {
+      display: block;
+      outline: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="game" tabindex="0" aria-label="小鱼吃吃吃：蓝海成长冒险"></div>
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.90.0/dist/phaser.min.js"></script>
+  <script>
+    (() => {
+      'use strict';
+
+      const EAT_RATIO = 0.88;
+      const PLAYER_BASE = 24;
+      const PLAYER_MAX = 76;
+      const DEPTH = {
+        bg: 0,
+        decor: 4,
+        actor: 10,
+        fx: 30,
+        ui: 100,
+        overlay: 200
+      };
+      const FISH_COLORS = [0xff6b8a, 0xffd166, 0x74d66d, 0x59c5ff, 0xc084fc, 0xff9f43, 0x4ecdc4, 0xf7a8b8];
+
+      const clamp = Phaser.Math.Clamp;
+      const rand = Phaser.Math.Between;
+      const randFloat = Phaser.Math.FloatBetween;
+
+      window.addEventListener('keydown', (event) => {
+        if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
+          event.preventDefault();
+        }
+      }, { passive: false });
+
+      function focusGame(game) {
+        requestAnimationFrame(() => {
+          const holder = document.getElementById('game');
+          if (holder) holder.focus({ preventScroll: true });
+          if (game && game.canvas) {
+            game.canvas.setAttribute('tabindex', '0');
+            game.canvas.focus({ preventScroll: true });
+          }
+        });
+      }
+
+      function makeTitleText(scene, y, text, size, color) {
+        return scene.add.text(scene.scale.width / 2, y, text, {
+          fontFamily: '"Microsoft YaHei", "PingFang SC", Arial, sans-serif',
+          fontSize: `${size}px`,
+          fontStyle: 'bold',
+          color,
+          stroke: '#095a83',
+          strokeThickness: Math.max(3, Math.floor(size / 10)),
+          align: 'center'
+        }).setOrigin(0.5).setDepth(DEPTH.overlay);
+      }
+
+      function drawFishGraphic(graphics, size, color, facingLeft, mood) {
+        graphics.clear();
+        const dir = facingLeft ? -1 : 1;
+        const outline = Phaser.Display.Color.ValueToColor(color).darken(35).color;
+        const belly = Phaser.Display.Color.ValueToColor(color).lighten(28).color;
+        const fin = Phaser.Display.Color.ValueToColor(color).darken(12).color;
+
+        graphics.lineStyle(Math.max(2, size * 0.08), outline, 1);
+        graphics.fillStyle(color, 1);
+        graphics.fillEllipse(0, 0, size * 1.55, size);
+
+        graphics.fillStyle(belly, 0.88);
+        graphics.fillEllipse(-dir * size * 0.12, size * 0.16, size * 0.82, size * 0.35);
+
+        graphics.fillStyle(fin, 1);
+        graphics.lineStyle(Math.max(2, size * 0.06), outline, 1);
+        graphics.beginPath();
+        graphics.moveTo(-dir * size * 0.78, 0);
+        graphics.lineTo(-dir * size * 1.28, -size * 0.42);
+        graphics.lineTo(-dir * size * 1.18, 0);
+        graphics.lineTo(-dir * size * 1.28, size * 0.42);
+        graphics.closePath();
+        graphics.fillPath();
+        graphics.strokePath();
+
+        graphics.beginPath();
+        graphics.moveTo(-dir * size * 0.08, -size * 0.35);
+        graphics.lineTo(-dir * size * 0.42, -size * 0.76);
+        graphics.lineTo(dir * size * 0.13, -size * 0.44);
+        graphics.closePath();
+        graphics.fillPath();
+        graphics.strokePath();
+
+        graphics.beginPath();
+        graphics.moveTo(-dir * size * 0.08, size * 0.35);
+        graphics.lineTo(-dir * size * 0.32, size * 0.64);
+        graphics.lineTo(dir * size * 0.2, size * 0.42);
+        graphics.closePath();
+        graphics.fillPath();
+        graphics.strokePath();
+
+        const eyeX = dir * size * 0.42;
+        graphics.fillStyle(0xffffff, 1);
+        graphics.fillCircle(eyeX, -size * 0.18, size * 0.16);
+        graphics.fillStyle(0x09243a, 1);
+        graphics.fillCircle(eyeX + dir * size * 0.04, -size * 0.18, size * 0.075);
+        graphics.fillStyle(0xffffff, 1);
+        graphics.fillCircle(eyeX + dir * size * 0.07, -size * 0.22, size * 0.028);
+
+        graphics.lineStyle(Math.max(2, size * 0.045), 0x71423a, 1);
+        if (mood === 'danger') {
+          graphics.beginPath();
+          graphics.moveTo(dir * size * 0.5, size * 0.18);
+          graphics.lineTo(dir * size * 0.72, size * 0.1);
+          graphics.strokePath();
+        } else {
+          graphics.beginPath();
+          graphics.arc(dir * size * 0.54, size * 0.1, size * 0.16, 0.1, 1.1, false);
+          graphics.strokePath();
+        }
+      }
+
+      function createFish(scene, x, y, size, color, facingLeft, mood) {
+        const container = scene.add.container(x, y).setDepth(DEPTH.actor);
+        const graphics = scene.add.graphics();
+        drawFishGraphic(graphics, size, color, facingLeft, mood);
+        container.add(graphics);
+        container.bodyGraphic = graphics;
+        container.fishSize = size;
+        container.baseColor = color;
+        container.radius = size * 0.68;
+        container.facingLeft = facingLeft;
+        container.redraw = (newSize, newMood) => {
+          container.fishSize = newSize;
+          container.radius = newSize * 0.68;
+          drawFishGraphic(graphics, newSize, container.baseColor, container.facingLeft, newMood || mood);
+        };
+        return container;
+      }
+
+      function drawQuadratic(graphics, startX, startY, controlX, controlY, endX, endY, steps) {
+        graphics.moveTo(startX, startY);
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          const mt = 1 - t;
+          const x = mt * mt * startX + 2 * mt * t * controlX + t * t * endX;
+          const y = mt * mt * startY + 2 * mt * t * controlY + t * t * endY;
+          graphics.lineTo(x, y);
+        }
+      }
+
+      function createBomb(scene, x, y, size, speed) {
+        const container = scene.add.container(x, y).setDepth(DEPTH.actor);
+        const g = scene.add.graphics();
+        g.lineStyle(Math.max(2, size * 0.08), 0x1b2330, 1);
+        g.fillStyle(0x1b2028, 1);
+        g.fillCircle(0, 0, size);
+        g.fillStyle(0x333946, 1);
+        g.fillCircle(-size * 0.27, -size * 0.26, size * 0.32);
+        g.fillStyle(0xffffff, 0.5);
+        g.fillCircle(-size * 0.38, -size * 0.36, size * 0.12);
+        g.fillStyle(0x546070, 1);
+        g.fillRoundedRect(-size * 0.2, -size * 1.18, size * 0.4, size * 0.28, size * 0.08);
+        g.lineStyle(Math.max(2, size * 0.1), 0x2d1c12, 1);
+        g.beginPath();
+        drawQuadratic(g, size * 0.03, -size * 1.12, size * 0.44, -size * 1.48, size * 0.74, -size * 1.25, 8);
+        g.strokePath();
+        g.lineStyle(Math.max(2, size * 0.05), 0xffdd55, 1);
+        g.beginPath();
+        g.moveTo(size * 0.7, -size * 1.28);
+        g.lineTo(size * 0.94, -size * 1.46);
+        g.moveTo(size * 0.73, -size * 1.27);
+        g.lineTo(size * 0.98, -size * 1.16);
+        g.strokePath();
+        container.add(g);
+        container.radius = size;
+        container.speed = speed;
+        container.rotationSpeed = randFloat(-0.9, 0.9);
+        return container;
+      }
+
+      function getStageName(size) {
+        if (size < 35) return '小鱼';
+        if (size < 49) return '中鱼';
+        if (size < 63) return '大鱼';
+        return '海洋霸主';
+      }
+
+      class OceanBackground {
+        constructor(scene) {
+          this.scene = scene;
+          this.bg = scene.add.graphics().setDepth(DEPTH.bg);
+          this.waves = scene.add.graphics().setDepth(DEPTH.decor);
+          this.decor = scene.add.graphics().setDepth(DEPTH.decor);
+          this.bubbles = [];
+          this.bubbleLayer = scene.add.container(0, 0).setDepth(DEPTH.decor + 1);
+          this.redraw();
+        }
+
+        redraw() {
+          const { width: w, height: h } = this.scene.scale;
+          this.bg.clear();
+          const steps = 28;
+          for (let i = 0; i < steps; i++) {
+            const t = i / (steps - 1);
+            const c = Phaser.Display.Color.Interpolate.ColorWithColor(
+              new Phaser.Display.Color(58, 209, 255),
+              new Phaser.Display.Color(0, 103, 174),
+              steps - 1,
+              i
+            );
+            this.bg.fillStyle(Phaser.Display.Color.GetColor(c.r, c.g, c.b), 1);
+            this.bg.fillRect(0, h * t, w, h / steps + 2);
+          }
+
+          this.decor.clear();
+          this.decor.fillStyle(0xf3d38b, 1);
+          this.decor.fillEllipse(w * 0.5, h + 8, w * 1.25, h * 0.18);
+          this.decor.fillStyle(0xe8bd6d, 0.8);
+          for (let x = -50; x < w + 90; x += 85) {
+            this.decor.fillEllipse(x, h - rand(10, 42), rand(38, 86), rand(10, 24));
+          }
+
+          for (let x = 25; x < w; x += 92) {
+            const base = h - rand(18, 48);
+            const height = rand(58, 132);
+            const mainControlX = x + rand(-32, 32);
+            const mainEndX = x + rand(-20, 20);
+            const sideControlX = x + rand(-22, 26);
+            const sideEndX = x + rand(-18, 18);
+            this.decor.lineStyle(rand(4, 8), 0x16895d, 1);
+            this.decor.beginPath();
+            drawQuadratic(this.decor, x, base, mainControlX, base - height * 0.45, mainEndX, base - height, 10);
+            this.decor.strokePath();
+            this.decor.lineStyle(rand(3, 6), 0x3fbd74, 0.9);
+            this.decor.beginPath();
+            drawQuadratic(this.decor, x + 10, base, sideControlX, base - height * 0.35, sideEndX, base - height * 0.72, 8);
+            this.decor.strokePath();
+          }
+
+          for (let i = 0; i < Math.max(7, Math.floor(w / 160)); i++) {
+            const x = rand(30, w - 30);
+            const y = h - rand(35, 94);
+            this.decor.lineStyle(5, 0xb8416a, 1);
+            this.decor.beginPath();
+            this.decor.moveTo(x, y + 25);
+            this.decor.lineTo(x, y - 22);
+            this.decor.moveTo(x, y);
+            this.decor.lineTo(x - 18, y - 22);
+            this.decor.moveTo(x, y - 4);
+            this.decor.lineTo(x + 18, y - 30);
+            this.decor.strokePath();
+            this.decor.fillStyle(0xff7f8f, 1);
+            this.decor.fillCircle(x, y - 28, 8);
+            this.decor.fillCircle(x - 20, y - 24, 7);
+            this.decor.fillCircle(x + 20, y - 32, 7);
+          }
+
+          for (let i = 0; i < Math.max(5, Math.floor(w / 220)); i++) {
+            const x = rand(40, w - 40);
+            const y = h - rand(20, 55);
+            this.decor.fillStyle(0xffe1a8, 1);
+            this.decor.lineStyle(2, 0xbf8b58, 1);
+            this.decor.beginPath();
+            this.decor.arc(x, y, rand(10, 18), Math.PI, 0, false);
+            this.decor.closePath();
+            this.decor.fillPath();
+            this.decor.strokePath();
+          }
+
+          this.bubbleLayer.removeAll(true);
+          this.bubbles.length = 0;
+          const count = Math.max(18, Math.floor(w * h / 36000));
+          for (let i = 0; i < count; i++) {
+            const size = rand(4, 15);
+            const g = this.scene.add.graphics();
+            g.lineStyle(2, 0xbff6ff, 0.75);
+            g.fillStyle(0xffffff, 0.12);
+            g.fillCircle(0, 0, size);
+            g.fillStyle(0xffffff, 0.35);
+            g.fillCircle(-size * 0.32, -size * 0.34, Math.max(1, size * 0.22));
+            this.bubbleLayer.add(g);
+            g.x = rand(0, w);
+            g.y = rand(0, h);
+            this.bubbles.push({
+              g,
+              speed: randFloat(12, 45),
+              drift: randFloat(0.5, 2.2),
+              seed: randFloat(0, Math.PI * 2)
+            });
+          }
+        }
+
+        update(time, delta) {
+          const { width: w, height: h } = this.scene.scale;
+          this.waves.clear();
+          this.waves.lineStyle(2, 0xffffff, 0.16);
+          for (let row = 0; row < 5; row++) {
+            const y = 70 + row * 62;
+            this.waves.beginPath();
+            for (let x = -40; x <= w + 40; x += 18) {
+              const yy = y + Math.sin((x + time * 0.035) * 0.025 + row) * 8;
+              if (x === -40) this.waves.moveTo(x, yy);
+              else this.waves.lineTo(x, yy);
+            }
+            this.waves.strokePath();
+          }
+
+          for (const bubble of this.bubbles) {
+            bubble.g.y -= bubble.speed * delta / 1000;
+            bubble.g.x += Math.sin(time * 0.0015 + bubble.seed) * bubble.drift;
+            if (bubble.g.y < -30) {
+              bubble.g.y = h + 25;
+              bubble.g.x = rand(0, w);
+            }
+          }
+        }
+      }
+
+      class StartScene extends Phaser.Scene {
+        constructor() {
+          super('StartScene');
+        }
+
+        create() {
+          focusGame(this.game);
+          this.bg = new OceanBackground(this);
+          this.scale.on('resize', this.handleResize, this);
+          this.events.once('shutdown', () => this.scale.off('resize', this.handleResize, this));
+
+          const w = this.scale.width;
+          const h = this.scale.height;
+          this.title = makeTitleText(this, h * 0.23, '小鱼吃吃吃', clamp(w / 13, 34, 72), '#fff7b0');
+          this.subtitle = makeTitleText(this, h * 0.32, '蓝海成长冒险', clamp(w / 23, 22, 40), '#ffffff');
+
+          this.heroFish = createFish(this, w * 0.5, h * 0.49, clamp(w / 18, 34, 58), 0xffd166, false, 'happy');
+          this.tweens.add({
+            targets: this.heroFish,
+            y: this.heroFish.y + 14,
+            duration: 1100,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.inOut'
+          });
+
+          this.instructions = this.add.text(w / 2, h * 0.67,
+            '方向键移动  |  Space / ↑ 冲刺\n吃掉更小的鱼，避开炸弹和大鱼\n按 Space 或 Enter 开始',
+            {
+              fontFamily: '"Microsoft YaHei", "PingFang SC", Arial, sans-serif',
+              fontSize: `${clamp(w / 42, 16, 25)}px`,
+              color: '#eaffff',
+              align: 'center',
+              lineSpacing: 9,
+              stroke: '#07557b',
+              strokeThickness: 4
+            }).setOrigin(0.5).setDepth(DEPTH.overlay);
+
+          this.prompt = this.add.text(w / 2, h * 0.84, 'SPACE 开始冒险', {
+            fontFamily: '"Microsoft YaHei", "PingFang SC", Arial, sans-serif',
+            fontSize: `${clamp(w / 38, 18, 30)}px`,
+            fontStyle: 'bold',
+            color: '#073b5c',
+            backgroundColor: '#fff1a8',
+            padding: { left: 22, right: 22, top: 10, bottom: 10 }
+          }).setOrigin(0.5).setDepth(DEPTH.overlay);
+
+          this.tweens.add({
+            targets: this.prompt,
+            scaleX: 1.05,
+            scaleY: 1.05,
+            duration: 600,
+            yoyo: true,
+            repeat: -1,
+            ease: 'Sine.inOut'
+          });
+
+          this.input.keyboard.on('keydown-SPACE', this.startGame, this);
+          this.input.keyboard.on('keydown-ENTER', this.startGame, this);
+          this.domStartHandler = (event) => {
+            if (event.code === 'Space' || event.code === 'Enter') this.startGame();
+          };
+          window.addEventListener('keydown', this.domStartHandler);
+          this.events.once('shutdown', () => {
+            if (this.domStartHandler) window.removeEventListener('keydown', this.domStartHandler);
+          });
+          this.input.on('pointerdown', () => focusGame(this.game));
+        }
+
+        startGame() {
+          if (this.starting) return;
+          this.starting = true;
+          this.input.keyboard.off('keydown-SPACE', this.startGame, this);
+          this.input.keyboard.off('keydown-ENTER', this.startGame, this);
+          if (this.domStartHandler) window.removeEventListener('keydown', this.domStartHandler);
+          this.scene.start('GameScene');
+        }
+
+        handleResize() {
+          this.scene.restart();
+        }
+
+        update(time, delta) {
+          this.bg.update(time, delta);
+        }
+
+        shutdown() {
+          this.scale.off('resize', this.handleResize, this);
+          if (this.domStartHandler) window.removeEventListener('keydown', this.domStartHandler);
+        }
+      }
+
+      class GameScene extends Phaser.Scene {
+        constructor() {
+          super('GameScene');
+        }
+
+        create() {
+          focusGame(this.game);
+          this.bg = new OceanBackground(this);
+          this.scale.on('resize', this.handleResize, this);
+          this.events.once('shutdown', () => this.scale.off('resize', this.handleResize, this));
+
+          this.score = 0;
+          this.playerSize = PLAYER_BASE;
+          this.growth = 0;
+          this.lives = 3;
+          this.elapsed = 0;
+          this.difficulty = 1;
+          this.spawnTimer = 0;
+          this.bombTimer = 1800;
+          this.invincible = 0;
+          this.dashCooldown = 0;
+          this.dashTime = 0;
+          this.gameOverStarted = false;
+
+          this.fishes = [];
+          this.bombs = [];
+          this.fx = [];
+          this.cursors = this.input.keyboard.createCursorKeys();
+          this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+          this.enterKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.ENTER);
+          this.keyState = Object.create(null);
+          this.domActionQueued = false;
+          this.domKeyDownHandler = (event) => {
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
+              if (!event.repeat && (event.code === 'Space' || event.code === 'ArrowUp')) this.domActionQueued = true;
+              this.keyState[event.code] = true;
+            }
+          };
+          this.domKeyUpHandler = (event) => {
+            if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) {
+              this.keyState[event.code] = false;
+            }
+          };
+          window.addEventListener('keydown', this.domKeyDownHandler);
+          window.addEventListener('keyup', this.domKeyUpHandler);
+          this.events.once('shutdown', () => {
+            if (this.domKeyDownHandler) window.removeEventListener('keydown', this.domKeyDownHandler);
+            if (this.domKeyUpHandler) window.removeEventListener('keyup', this.domKeyUpHandler);
+          });
+
+          const startX = clamp(this.scale.width * 0.14, 80, 145);
+          const startY = this.scale.height * 0.48;
+          this.player = createFish(this, startX, startY, this.playerSize, 0xffd166, false, 'happy');
+          this.player.setDepth(DEPTH.actor + 2);
+
+          this.trail = this.add.graphics().setDepth(DEPTH.fx);
+          this.uiBg = this.add.graphics().setDepth(DEPTH.ui);
+          this.scoreText = this.add.text(18, 14, '', this.uiStyle(19, '#ffffff')).setDepth(DEPTH.ui + 1);
+          this.stageText = this.add.text(18, 42, '', this.uiStyle(16, '#dffcff')).setDepth(DEPTH.ui + 1);
+          this.hintText = this.add.text(this.scale.width - 18, 16, 'Space / ↑ 冲刺', this.uiStyle(15, '#eaffff')).setOrigin(1, 0).setDepth(DEPTH.ui + 1);
+          this.growthBar = this.add.graphics().setDepth(DEPTH.ui + 1);
+          this.updateUI();
+
+          this.spawnFish(true);
+          this.spawnFish(true);
+          this.input.on('pointerdown', () => focusGame(this.game));
+        }
+
+        uiStyle(size, color) {
+          return {
+            fontFamily: '"Microsoft YaHei", "PingFang SC", Arial, sans-serif',
+            fontSize: `${size}px`,
+            fontStyle: 'bold',
+            color,
+            stroke: '#064a73',
+            strokeThickness: 4
+          };
+        }
+
+        handleResize() {
+          this.scene.restart();
+        }
+
+        update(time, delta) {
+          if (this.gameOverStarted) return;
+          const dt = Math.min(delta, 40) / 1000;
+          this.elapsed += dt;
+          this.difficulty = 1 + this.elapsed / 42;
+          this.bg.update(time, delta);
+
+          this.updatePlayer(dt, time);
+          this.updateSpawns(delta);
+          this.updateActors(dt, time);
+          this.checkCollisions();
+          this.updateFx(dt);
+          this.updateUI();
+        }
+
+        updatePlayer(dt, time) {
+          const actionPressed = Phaser.Input.Keyboard.JustDown(this.spaceKey) || Phaser.Input.Keyboard.JustDown(this.cursors.up) || this.domActionQueued;
+          this.domActionQueued = false;
+          if (actionPressed && this.dashCooldown <= 0) {
+            this.dashTime = 0.18;
+            this.dashCooldown = 0.95;
+            this.makeBurst(this.player.x - this.playerSize * 0.8, this.player.y, 0xbefaff, 9);
+          }
+
+          this.dashCooldown = Math.max(0, this.dashCooldown - dt);
+          this.dashTime = Math.max(0, this.dashTime - dt);
+          this.invincible = Math.max(0, this.invincible - dt);
+
+          let vx = 0;
+          let vy = 0;
+          if (this.cursors.left.isDown || this.keyState.ArrowLeft) vx -= 1;
+          if (this.cursors.right.isDown || this.keyState.ArrowRight) vx += 1;
+          if (this.cursors.up.isDown || this.keyState.ArrowUp) vy -= 1;
+          if (this.cursors.down.isDown || this.keyState.ArrowDown) vy += 1;
+          const len = Math.hypot(vx, vy) || 1;
+          vx /= len;
+          vy /= len;
+
+          const dashBoost = this.dashTime > 0 ? 280 : 0;
+          const speed = clamp(245 - (this.playerSize - PLAYER_BASE) * 1.15, 170, 245) + dashBoost;
+          this.player.x += vx * speed * dt;
+          this.player.y += vy * speed * dt;
+
+          if (this.dashTime > 0) this.player.x += 185 * dt;
+          this.player.x = clamp(this.player.x, this.playerSize * 0.75, this.scale.width - this.playerSize * 0.75);
+          this.player.y = clamp(this.player.y, 82 + this.playerSize * 0.4, this.scale.height - 42 - this.playerSize * 0.55);
+          this.player.scaleY = 1 + Math.sin(time * 0.012) * 0.035;
+          this.player.alpha = this.invincible > 0 && Math.floor(time / 80) % 2 === 0 ? 0.55 : 1;
+
+          this.trail.clear();
+          if (this.dashTime > 0) {
+            this.trail.fillStyle(0xffffff, 0.34);
+            this.trail.fillEllipse(this.player.x - this.playerSize * 1.05, this.player.y, this.playerSize * 1.2, this.playerSize * 0.42);
+            this.trail.fillStyle(0xbdf9ff, 0.3);
+            this.trail.fillEllipse(this.player.x - this.playerSize * 1.55, this.player.y + 4, this.playerSize * 0.9, this.playerSize * 0.28);
+          }
+        }
+
+        updateSpawns(delta) {
+          const fishInterval = clamp(1050 - this.difficulty * 145, 360, 1050);
+          const bombInterval = clamp(4100 - this.difficulty * 360, 1250, 4100);
+          this.spawnTimer -= delta;
+          this.bombTimer -= delta;
+          if (this.spawnTimer <= 0) {
+            this.spawnFish(false);
+            if (this.difficulty > 2.5 && Math.random() < 0.22) this.spawnFish(false);
+            this.spawnTimer = fishInterval * randFloat(0.62, 1.18);
+          }
+          if (this.bombTimer <= 0) {
+            this.spawnBomb();
+            if (this.difficulty > 3.2 && Math.random() < 0.28) this.spawnBomb();
+            this.bombTimer = bombInterval * randFloat(0.75, 1.3);
+          }
+        }
+
+        spawnFish(initial) {
+          const w = this.scale.width;
+          const h = this.scale.height;
+          const smallChance = clamp(0.68 - this.difficulty * 0.035, 0.38, 0.68);
+          const dangerBoost = clamp((this.difficulty - 1) * 4.5, 0, 22);
+          let size;
+          if (Math.random() < smallChance) {
+            size = randFloat(Math.max(12, this.playerSize * 0.45), Math.max(16, this.playerSize * 0.86));
+          } else {
+            size = randFloat(this.playerSize * 0.92, this.playerSize + 23 + dangerBoost);
+          }
+          size = clamp(size, 12, 96);
+          const color = FISH_COLORS[rand(0, FISH_COLORS.length - 1)];
+          const x = initial ? rand(w + 80, w + 420) : w + size * 2 + rand(0, 90);
+          const y = rand(95 + size, Math.max(120 + size, h - 75 - size));
+          const speed = randFloat(78, 150) + this.difficulty * randFloat(18, 34) + size * 0.26;
+          const fish = createFish(this, x, y, size, color, true, size > this.playerSize * EAT_RATIO ? 'danger' : 'happy');
+          fish.speed = speed;
+          fish.wave = randFloat(0.8, 2.2);
+          fish.seed = randFloat(0, Math.PI * 2);
+          fish.scoreValue = Math.round(size * 6);
+          this.fishes.push(fish);
+        }
+
+        spawnBomb() {
+          const size = randFloat(17, 27 + this.difficulty * 2);
+          const bomb = createBomb(
+            this,
+            this.scale.width + size * 2 + rand(10, 110),
+            rand(105 + size, Math.max(140 + size, this.scale.height - 75 - size)),
+            size,
+            randFloat(100, 170) + this.difficulty * 26
+          );
+          this.bombs.push(bomb);
+        }
+
+        updateActors(dt, time) {
+          for (let i = this.fishes.length - 1; i >= 0; i--) {
+            const fish = this.fishes[i];
+            fish.x -= fish.speed * dt;
+            fish.y += Math.sin(time * 0.0022 + fish.seed) * fish.wave;
+            fish.rotation = Math.sin(time * 0.003 + fish.seed) * 0.045;
+            const shouldBeDanger = fish.fishSize > this.playerSize * EAT_RATIO;
+            fish.alpha = shouldBeDanger ? 1 : 0.92;
+            if (fish.x < -fish.fishSize * 2) {
+              fish.destroy();
+              this.fishes.splice(i, 1);
+            }
+          }
+
+          for (let i = this.bombs.length - 1; i >= 0; i--) {
+            const bomb = this.bombs[i];
+            bomb.x -= bomb.speed * dt;
+            bomb.y += Math.sin(time * 0.002 + bomb.x * 0.01) * 0.75;
+            bomb.rotation += bomb.rotationSpeed * dt;
+            if (bomb.x < -bomb.radius * 2) {
+              bomb.destroy();
+              this.bombs.splice(i, 1);
+            }
+          }
+        }
+
+        checkCollisions() {
+          for (let i = this.fishes.length - 1; i >= 0; i--) {
+            const fish = this.fishes[i];
+            const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, fish.x, fish.y);
+            if (distance > this.playerSize * 0.54 + fish.radius) continue;
+
+            if (fish.fishSize <= this.playerSize * EAT_RATIO) {
+              this.eatFish(fish, i);
+            } else if (this.invincible <= 0) {
+              this.hurt(`撞上了更大的鱼！`);
+              fish.x += 80;
+            }
+          }
+
+          for (let i = this.bombs.length - 1; i >= 0; i--) {
+            const bomb = this.bombs[i];
+            const distance = Phaser.Math.Distance.Between(this.player.x, this.player.y, bomb.x, bomb.y);
+            if (distance <= this.playerSize * 0.48 + bomb.radius) {
+              this.explode(bomb.x, bomb.y);
+              bomb.destroy();
+              this.bombs.splice(i, 1);
+              this.hurt('碰到了炸弹！');
+            }
+          }
+        }
+
+        eatFish(fish, index) {
+          this.score += fish.scoreValue;
+          this.growth += fish.fishSize * 0.28;
+          const needed = 30 + (this.playerSize - PLAYER_BASE) * 2.1;
+          while (this.growth >= needed && this.playerSize < PLAYER_MAX) {
+            this.growth -= needed;
+            this.playerSize = Math.min(PLAYER_MAX, this.playerSize + 2.8);
+          }
+          this.player.redraw(this.playerSize, 'happy');
+          this.makeBurst(fish.x, fish.y, 0xffffff, 16);
+          this.makeStar(fish.x, fish.y);
+          fish.destroy();
+          this.fishes.splice(index, 1);
+        }
+
+        hurt(reason) {
+          this.lives -= 1;
+          this.invincible = 1.4;
+          this.cameras.main.shake(180, 0.008);
+          this.makeBurst(this.player.x, this.player.y, 0xff6655, 18);
+          this.playerSize = Math.max(PLAYER_BASE, this.playerSize - 5);
+          this.growth = 0;
+          this.player.redraw(this.playerSize, 'happy');
+          if (this.lives <= 0) this.endGame(reason);
+        }
+
+        endGame(reason) {
+          if (this.gameOverStarted) return;
+          this.gameOverStarted = true;
+          this.scene.start('GameOverScene', {
+            score: this.score,
+            size: this.playerSize,
+            stage: getStageName(this.playerSize),
+            reason
+          });
+        }
+
+        updateUI() {
+          const stage = getStageName(this.playerSize);
+          const needed = 30 + (this.playerSize - PLAYER_BASE) * 2.1;
+          const progress = this.playerSize >= PLAYER_MAX ? 1 : clamp(this.growth / needed, 0, 1);
+          this.uiBg.clear();
+          this.uiBg.fillStyle(0x064a73, 0.38);
+          this.uiBg.fillRoundedRect(10, 10, 330, 78, 8);
+          this.uiBg.fillRoundedRect(this.scale.width - 178, 10, 166, 36, 8);
+          this.scoreText.setText(`分数 ${this.score}   生命 ${this.lives}`);
+          this.stageText.setText(`体型 ${stage}  ${Math.round(this.playerSize)}`);
+          this.hintText.setPosition(this.scale.width - 18, 16);
+
+          this.growthBar.clear();
+          this.growthBar.fillStyle(0x073d5d, 0.78);
+          this.growthBar.fillRoundedRect(18, 70, 210, 12, 6);
+          this.growthBar.fillStyle(0xfff176, 1);
+          this.growthBar.fillRoundedRect(18, 70, 210 * progress, 12, 6);
+          this.growthBar.lineStyle(2, 0xffffff, 0.72);
+          this.growthBar.strokeRoundedRect(18, 70, 210, 12, 6);
+        }
+
+        makeBurst(x, y, color, count) {
+          for (let i = 0; i < count; i++) {
+            const g = this.add.graphics().setDepth(DEPTH.fx);
+            const r = randFloat(2, 6);
+            g.fillStyle(color, 0.85);
+            g.fillCircle(0, 0, r);
+            g.x = x;
+            g.y = y;
+            this.fx.push({
+              g,
+              vx: randFloat(-120, 120),
+              vy: randFloat(-130, 70),
+              life: randFloat(0.35, 0.75),
+              max: 0.75
+            });
+          }
+        }
+
+        makeStar(x, y) {
+          const star = this.add.star(x, y, 5, 4, 12, 0xfff176, 0.95).setDepth(DEPTH.fx);
+          this.tweens.add({
+            targets: star,
+            y: y - 28,
+            alpha: 0,
+            scale: 1.8,
+            duration: 520,
+            ease: 'Sine.out',
+            onComplete: () => star.destroy()
+          });
+        }
+
+        explode(x, y) {
+          const boom = this.add.graphics().setDepth(DEPTH.fx);
+          boom.fillStyle(0xffe066, 0.95);
+          boom.fillCircle(0, 0, 24);
+          boom.fillStyle(0xff684d, 0.78);
+          boom.fillCircle(0, 0, 15);
+          boom.x = x;
+          boom.y = y;
+          this.tweens.add({
+            targets: boom,
+            scale: 2.5,
+            alpha: 0,
+            duration: 360,
+            ease: 'Quad.out',
+            onComplete: () => boom.destroy()
+          });
+          this.makeBurst(x, y, 0xfff1a6, 26);
+        }
+
+        updateFx(dt) {
+          for (let i = this.fx.length - 1; i >= 0; i--) {
+            const item = this.fx[i];
+            item.life -= dt;
+            item.g.x += item.vx * dt;
+            item.g.y += item.vy * dt;
+            item.vy += 60 * dt;
+            item.g.alpha = clamp(item.life / item.max, 0, 1);
+            if (item.life <= 0) {
+              item.g.destroy();
+              this.fx.splice(i, 1);
+            }
+          }
+        }
+
+        shutdown() {
+          this.scale.off('resize', this.handleResize, this);
+          if (this.domKeyDownHandler) window.removeEventListener('keydown', this.domKeyDownHandler);
+          if (this.domKeyUpHandler) window.removeEventListener('keyup', this.domKeyUpHandler);
+        }
+      }
+
+      class GameOverScene extends Phaser.Scene {
+        constructor() {
+          super('GameOverScene');
+        }
+
+        init(data) {
+          this.result = data || {};
+        }
+
+        create() {
+          focusGame(this.game);
+          this.bg = new OceanBackground(this);
+          this.scale.on('resize', this.handleResize, this);
+          this.events.once('shutdown', () => this.scale.off('resize', this.handleResize, this));
+
+          const w = this.scale.width;
+          const h = this.scale.height;
+          this.panel = this.add.graphics().setDepth(DEPTH.overlay);
+          this.panel.fillStyle(0x053957, 0.62);
+          this.panel.fillRoundedRect(w * 0.5 - 220, h * 0.5 - 160, 440, 320, 10);
+          this.panel.lineStyle(3, 0xbff6ff, 0.8);
+          this.panel.strokeRoundedRect(w * 0.5 - 220, h * 0.5 - 160, 440, 320, 10);
+
+          makeTitleText(this, h * 0.5 - 110, '游戏结束', clamp(w / 18, 30, 52), '#fff1a8');
+          this.add.text(w / 2, h * 0.5 - 42, this.result.reason || '冒险结束', {
+            fontFamily: '"Microsoft YaHei", "PingFang SC", Arial, sans-serif',
+            fontSize: `${clamp(w / 45, 16, 23)}px`,
+            color: '#ffffff',
+            align: 'center',
+            stroke: '#063c5e',
+            strokeThickness: 4
+          }).setOrigin(0.5).setDepth(DEPTH.overlay + 1);
+
+          this.add.text(w / 2, h * 0.5 + 20,
+            `最终分数：${this.result.score || 0}\n最终体型：${this.result.stage || '小鱼'}  ${Math.round(this.result.size || PLAYER_BASE)}`,
+            {
+              fontFamily: '"Microsoft YaHei", "PingFang SC", Arial, sans-serif',
+              fontSize: `${clamp(w / 40, 17, 25)}px`,
+              fontStyle: 'bold',
+              color: '#eaffff',
+              align: 'center',
+              lineSpacing: 10,
+              stroke: '#063c5e',
+              strokeThickness: 4
+            }).setOrigin(0.5).setDepth(DEPTH.overlay + 1);
+
+          this.restartText = this.add.text(w / 2, h * 0.5 + 112, '按 Space / Enter 重新开始', {
+            fontFamily: '"Microsoft YaHei", "PingFang SC", Arial, sans-serif',
+            fontSize: `${clamp(w / 43, 17, 24)}px`,
+            fontStyle: 'bold',
+            color: '#063c5e',
+            backgroundColor: '#fff1a8',
+            padding: { left: 20, right: 20, top: 10, bottom: 10 }
+          }).setOrigin(0.5).setDepth(DEPTH.overlay + 1);
+
+          this.tweens.add({
+            targets: this.restartText,
+            scaleX: 1.04,
+            scaleY: 1.04,
+            duration: 650,
+            yoyo: true,
+            repeat: -1
+          });
+
+          this.input.keyboard.on('keydown-SPACE', this.restart, this);
+          this.input.keyboard.on('keydown-ENTER', this.restart, this);
+          this.domRestartHandler = (event) => {
+            if (event.code === 'Space' || event.code === 'Enter') this.restart();
+          };
+          window.addEventListener('keydown', this.domRestartHandler);
+          this.events.once('shutdown', () => {
+            if (this.domRestartHandler) window.removeEventListener('keydown', this.domRestartHandler);
+          });
+          this.input.on('pointerdown', () => focusGame(this.game));
+        }
+
+        restart() {
+          if (this.restarting) return;
+          this.restarting = true;
+          this.input.keyboard.off('keydown-SPACE', this.restart, this);
+          this.input.keyboard.off('keydown-ENTER', this.restart, this);
+          if (this.domRestartHandler) window.removeEventListener('keydown', this.domRestartHandler);
+          this.scene.start('GameScene');
+        }
+
+        handleResize() {
+          this.scene.restart(this.result);
+        }
+
+        update(time, delta) {
+          this.bg.update(time, delta);
+        }
+
+        shutdown() {
+          this.scale.off('resize', this.handleResize, this);
+          if (this.domRestartHandler) window.removeEventListener('keydown', this.domRestartHandler);
+        }
+      }
+
+      const config = {
+        type: Phaser.AUTO,
+        parent: 'game',
+        backgroundColor: '#048ac4',
+        scale: {
+          mode: Phaser.Scale.RESIZE,
+          autoCenter: Phaser.Scale.CENTER_BOTH,
+          width: window.innerWidth,
+          height: window.innerHeight
+        },
+        render: {
+          antialias: true,
+          pixelArt: false
+        },
+        scene: [StartScene, GameScene, GameOverScene],
+        callbacks: {
+          postBoot: (game) => focusGame(game)
+        }
+      };
+
+      const game = new Phaser.Game(config);
+      window.__blueSeaGame = game;
+    })();
+  </script>
+</body>
+</html>
